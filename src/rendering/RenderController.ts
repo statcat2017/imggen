@@ -1,6 +1,6 @@
-import type { FilterSettings } from "@/types";
-import type { RenderRequest, Renderer } from "@/rendering/Renderer";
 import { Canvas2DRenderer } from "@/rendering/Canvas2DRenderer";
+import type { Renderer, RenderRequest } from "@/rendering/Renderer";
+import type { FilterSettings } from "@/types";
 
 let globalRenderId = 0;
 
@@ -31,11 +31,13 @@ function drawBitmap(
   zoom: number,
   panX: number,
   panY: number,
+  displayWidth = bitmap.width,
+  displayHeight = bitmap.height,
 ) {
   ctx.save();
   ctx.translate(w / 2 + panX, h / 2 + panY);
   ctx.scale(zoom, zoom);
-  ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  ctx.drawImage(bitmap, -displayWidth / 2, -displayHeight / 2, displayWidth, displayHeight);
   ctx.restore();
 }
 
@@ -71,6 +73,7 @@ export class RenderController {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     drawCheckerboard(ctx);
+    drawBitmap(ctx, image, w, h, zoom, panX, panY);
 
     if (settings) {
       const settingsHash = JSON.stringify(settings);
@@ -101,9 +104,8 @@ export class RenderController {
         this.cachedBitmap = result.bitmap;
       }
 
-      drawBitmap(ctx, this.cachedBitmap!, w, h, zoom, panX, panY);
-    } else {
-      drawBitmap(ctx, image, w, h, zoom, panX, panY);
+      if (!this.cachedBitmap) return;
+      drawBitmap(ctx, this.cachedBitmap, w, h, zoom, panX, panY, image.width, image.height);
     }
   }
 

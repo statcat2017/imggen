@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useImageStore } from "@/store/imageStore";
-import { useDisplayStore } from "@/store/displayStore";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useRenderController } from "@/hooks/useRenderController";
+import { useDisplayStore } from "@/store/displayStore";
+import { useImageStore } from "@/store/imageStore";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 5;
@@ -35,11 +35,13 @@ function drawBitmap(
   zoom: number,
   panX: number,
   panY: number,
+  displayWidth = bitmap.width,
+  displayHeight = bitmap.height,
 ) {
   ctx.save();
   ctx.translate(w / 2 + panX, h / 2 + panY);
   ctx.scale(zoom, zoom);
-  ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  ctx.drawImage(bitmap, -displayWidth / 2, -displayHeight / 2, displayWidth, displayHeight);
   ctx.restore();
 }
 
@@ -88,7 +90,7 @@ function drawSplitView(
   ctx.beginPath();
   ctx.rect(splitX, 0, w - splitX, h);
   ctx.clip();
-  drawBitmap(ctx, processed, w, h, zoom, panX, panY);
+  drawBitmap(ctx, processed, w, h, zoom, panX, panY, source.width, source.height);
   ctx.restore();
 
   ctx.strokeStyle = "#ffffff";
@@ -137,40 +139,13 @@ export function PreviewStage() {
     () => ({ zoom: zoomRef.current, panX: panXRef.current, panY: panYRef.current }),
     [],
   );
-  const { scheduleRender, renderStatus, getCachedBitmap } = useRenderController(canvasRef, getViewTransform);
+  const { scheduleRender, cacheVersion, getCachedBitmap } = useRenderController(
+    canvasRef,
+    getViewTransform,
+  );
   const registerViewActions = useDisplayStore((s) => s.registerViewActions);
   const modeRef = useRef(mode);
   modeRef.current = mode;
-
-  const viewActions = useMemo(() => ({
-    zoomIn: () => {
-      zoomRef.current = clamp(zoomRef.current * 1.25, MIN_ZOOM, MAX_ZOOM);
-      setDisplayZoom(Math.round(zoomRef.current * 100));
-      if (modeRef.current === "original") drawOriginal();
-      else scheduleRender();
-    },
-    zoomOut: () => {
-      zoomRef.current = clamp(zoomRef.current / 1.25, MIN_ZOOM, MAX_ZOOM);
-      setDisplayZoom(Math.round(zoomRef.current * 100));
-      if (modeRef.current === "original") drawOriginal();
-      else scheduleRender();
-    },
-    resetZoom: () => {
-      zoomRef.current = fitZoomRef.current;
-      panXRef.current = 0;
-      panYRef.current = 0;
-      setDisplayZoom(Math.round(fitZoomRef.current * 100));
-      if (modeRef.current === "original") drawOriginal();
-      else scheduleRender();
-      bumpViewVersion();
-    },
-  }), [scheduleRender]);
-
-  useEffect(() => {
-    registerViewActions(viewActions);
-  }, [registerViewActions, viewActions]);
-
-  useKeyboardShortcuts();
 
   const updateDisplayZoom = useCallback(() => {
     setDisplayZoom(Math.round(zoomRef.current * 100));
@@ -190,6 +165,39 @@ export function PreviewStage() {
     drawCheckerboard(ctx);
     drawBitmap(ctx, currentSource.bitmap, w, h, zoomRef.current, panXRef.current, panYRef.current);
   }, []);
+
+  const viewActions = useMemo(
+    () => ({
+      zoomIn: () => {
+        zoomRef.current = clamp(zoomRef.current * 1.25, MIN_ZOOM, MAX_ZOOM);
+        setDisplayZoom(Math.round(zoomRef.current * 100));
+        if (modeRef.current === "original") drawOriginal();
+        else scheduleRender();
+      },
+      zoomOut: () => {
+        zoomRef.current = clamp(zoomRef.current / 1.25, MIN_ZOOM, MAX_ZOOM);
+        setDisplayZoom(Math.round(zoomRef.current * 100));
+        if (modeRef.current === "original") drawOriginal();
+        else scheduleRender();
+      },
+      resetZoom: () => {
+        zoomRef.current = fitZoomRef.current;
+        panXRef.current = 0;
+        panYRef.current = 0;
+        setDisplayZoom(Math.round(fitZoomRef.current * 100));
+        if (modeRef.current === "original") drawOriginal();
+        else scheduleRender();
+        bumpViewVersion();
+      },
+    }),
+    [drawOriginal, scheduleRender],
+  );
+
+  useEffect(() => {
+    registerViewActions(viewActions);
+  }, [registerViewActions, viewActions]);
+
+  useKeyboardShortcuts();
 
   useEffect(() => {
     if (!source || !containerRef.current) return;
@@ -237,10 +245,12 @@ export function PreviewStage() {
     } else if (source) {
       scheduleRender();
     }
-  }, [mode, source, scheduleRender, drawOriginal, renderStatus]);
+  }, [mode, source, scheduleRender, drawOriginal]);
 
   useEffect(() => {
     if (mode !== "split") return;
+    // Re-run split drawing after preview renders, even when the cached bitmap is reused.
+    void cacheVersion;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx || !source) return;
@@ -255,8 +265,18 @@ export function PreviewStage() {
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    drawSplitView(ctx, source.bitmap, processed, w, h, zoomRef.current, panXRef.current, panYRef.current, splitPosition);
-  }, [mode, splitPosition, source, getCachedBitmap, renderStatus]);
+    drawSplitView(
+      ctx,
+      source.bitmap,
+      processed,
+      w,
+      h,
+      zoomRef.current,
+      panXRef.current,
+      panYRef.current,
+      splitPosition,
+    );
+  }, [mode, splitPosition, source, getCachedBitmap, cacheVersion]);
 
   useEffect(() => {
     function handleWheel(e: WheelEvent) {

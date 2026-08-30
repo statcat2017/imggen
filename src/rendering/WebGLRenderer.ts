@@ -378,7 +378,8 @@ export class WebGLRenderer implements Renderer {
         else if (value.length === 3) gl.uniform3fv(loc, value);
         else if (value.length === 4) gl.uniform4fv(loc, value);
       } else if (typeof value === "number") {
-        gl.uniform1f(loc, value);
+        if (key === "uDilatePasses") gl.uniform1i(loc, value);
+        else gl.uniform1f(loc, value);
       } else if (typeof value === "boolean") {
         gl.uniform1i(loc, value ? 1 : 0);
       }

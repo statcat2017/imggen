@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { RenderController, createPreviewRenderer, resolveExportDimensions } from "@/rendering";
-import { useFilterStore } from "@/store/filterStore";
-import { useImageStore } from "@/store/imageStore";
-import { triggerDownload, encodeBitmapToBlob } from "@/services/exportService";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { createPreviewRenderer, RenderController, resolveExportDimensions } from "@/rendering";
+import { encodeBitmapToBlob, triggerDownload } from "@/services/exportService";
 import { generateExportFilename } from "@/services/filename";
 import { useExportStore } from "@/store/exportStore";
+import { useFilterStore } from "@/store/filterStore";
+import { useImageStore } from "@/store/imageStore";
 import type { ExportSettings } from "@/types";
 
 export type RenderStatus = "idle" | "rendering" | "exporting";
@@ -16,20 +16,24 @@ export function useRenderController(
   const source = useImageStore((s) => s.source);
   const settings = useFilterStore((s) => s.settings);
   const controllerRef = useRef<RenderController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new RenderController(createPreviewRenderer());
-  }
   const rafIdRef = useRef<number | null>(null);
   const renderTokenRef = useRef(0);
   const isExportingRef = useRef(false);
   const [renderStatus, setRenderStatus] = useState<RenderStatus>("idle");
+  const [cacheVersion, bumpCacheVersion] = useReducer((version: number) => version + 1, 0);
 
   useEffect(() => {
+    const controller = new RenderController(createPreviewRenderer());
+    controllerRef.current = controller;
+
     return () => {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
       }
-      controllerRef.current!.destroy();
+      controller.destroy();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
     };
   }, []);
 
@@ -48,20 +52,29 @@ export function useRenderController(
       const canvas = canvasRef.current;
       const currentSource = useImageStore.getState().source;
       const currentSettings = useFilterStore.getState().settings;
-      if (!canvas || !currentSource || !currentSettings) return;
+      const controller = controllerRef.current;
+      if (!canvas || !currentSource || !currentSettings || !controller) return;
       const { zoom, panX, panY } = getViewTransform();
       setRenderStatus("rendering");
-      await controllerRef.current!.renderPreview(
-        currentSource.bitmap,
-        canvas,
-        zoom,
-        panX,
-        panY,
-        currentSettings,
-        currentSource.id,
-      );
-      if (token === renderTokenRef.current) {
-        setRenderStatus("idle");
+      try {
+        await controller.renderPreview(
+          currentSource.bitmap,
+          canvas,
+          zoom,
+          panX,
+          panY,
+          currentSettings,
+          currentSource.id,
+        );
+        if (token === renderTokenRef.current) {
+          bumpCacheVersion();
+        }
+      } catch (err) {
+        console.error("[useRenderController] preview render failed:", err);
+      } finally {
+        if (token === renderTokenRef.current) {
+          setRenderStatus("idle");
+        }
       }
     });
   }, [canvasRef, getViewTransform]);
@@ -70,7 +83,8 @@ export function useRenderController(
     async (exportSettings: ExportSettings) => {
       const currentSource = useImageStore.getState().source;
       const currentSettings = useFilterStore.getState().settings;
-      if (!currentSource || !currentSettings) return;
+      const controller = controllerRef.current;
+      if (!currentSource || !currentSettings || !controller) return;
 
       ++renderTokenRef.current;
       isExportingRef.current = true;
@@ -79,16 +93,26 @@ export function useRenderController(
 
       try {
         const { width, height, capped } = resolveExportDimensions(
-          currentSource.width, currentSource.height,
-          exportSettings.resolution, exportSettings.customWidth, exportSettings.customHeight, false,
+          currentSource.width,
+          currentSource.height,
+          exportSettings.resolution,
+          exportSettings.customWidth,
+          exportSettings.customHeight,
+          false,
         );
 
-        const bitmap = await controllerRef.current!.renderExport(
-          currentSource.bitmap, currentSettings, width, height,
+        const bitmap = await controller.renderExport(
+          currentSource.bitmap,
+          currentSettings,
+          width,
+          height,
         );
 
         const blob = await encodeBitmapToBlob(bitmap, exportSettings);
-        triggerDownload(blob, generateExportFilename(currentSource.fileName, exportSettings.format));
+        triggerDownload(
+          blob,
+          generateExportFilename(currentSource.fileName, exportSettings.format),
+        );
 
         if (capped) {
           useExportStore.getState().setError("Export capped at 4096px on the longest side");
@@ -119,5 +143,5 @@ export function useRenderController(
     return controllerRef.current?.getCachedBitmap() ?? null;
   }, []);
 
-  return { scheduleRender, renderStatus, exportImage, getCachedBitmap };
+  return { scheduleRender, renderStatus, exportImage, getCachedBitmap, cacheVersion };
 }

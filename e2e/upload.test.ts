@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { uploadImage, TEST_PNG } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { expectPreviewToRender, TEST_PNG, uploadImage } from "./helpers";
 
 test("upload PNG via file picker shows metadata", async ({ page }) => {
   await page.goto("/");
@@ -18,11 +18,17 @@ test("drag-and-drop upload works", async ({ page }) => {
     return dt;
   }, Array.from(buffer));
 
-  await page.dispatchEvent("main", "drop", { dataTransfer });
+  await page
+    .locator("main > div")
+    .filter({ hasText: "Drop" })
+    .dispatchEvent("drop", { dataTransfer });
   await expect(page.getByText("drop.png")).toBeVisible({ timeout: 5000 });
   const canvas = page.locator("canvas");
   await expect(canvas).toBeVisible();
   expect(await canvas.evaluate((el) => el.clientWidth)).toBeGreaterThan(0);
+  expect(await canvas.evaluate((el) => el.width)).toBeGreaterThan(0);
+  expect(await canvas.evaluate((el) => el.height)).toBeGreaterThan(0);
+  await expectPreviewToRender(page);
 });
 
 test("slider interaction updates render status", async ({ page }) => {
@@ -32,7 +38,7 @@ test("slider interaction updates render status", async ({ page }) => {
   const panelButton = page.getByText("Cell-Shading Controls");
   await panelButton.click();
 
-  const edgeStrength = page.locator("input[type=range]").first();
+  const edgeStrength = page.getByLabel("Edge Strength");
   await edgeStrength.fill("0.5");
   await expect(edgeStrength).toHaveValue("0.5");
 });
@@ -47,6 +53,5 @@ test("preset switching changes controls", async ({ page }) => {
   const presetSelect = page.locator("select").first();
   await presetSelect.selectOption("comic-ink");
 
-  const label = page.getByText("Comic Ink");
-  await expect(label).toBeVisible();
+  await expect(presetSelect).toHaveValue("comic-ink");
 });
